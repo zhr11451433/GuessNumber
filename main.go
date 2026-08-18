@@ -64,10 +64,12 @@ table:
 			fmt.Println("Incorrect! The number is less than ", guessnumber, ".")
 			guesschoice--
 			attempts++
+			fmt.Println("你还有", guesschoice, "次机会")
 		} else if guessnumber < target {
 			fmt.Println("Incorrect! The number is greater than ", guessnumber, ".")
 			guesschoice--
 			attempts++
+			fmt.Println("你还有", guesschoice, "次机会")
 		}
 	}
 }
