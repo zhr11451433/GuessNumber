@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>猜数字游戏</title>
+    <style>
+        body { font-family: "Microsoft YaHei", sans-serif; background: #f5f7fa; text-align: center; margin-top: 80px; }
+        .box { display: inline-block; padding: 30px 50px; background: #fff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.1); }
+        h2 { color: #333; }
+        .msg { font-size: 20px; margin: 16px 0; color: #2c7be5; }
+        .info { color: #888; font-size: 14px; }
+        input[type="number"] { font-size: 20px; width: 120px; text-align: center; padding: 6px; border: 2px solid #ccc; border-radius: 6px; }
+        input[type="submit"], a.btn { font-size: 18px; padding: 8px 24px; margin-top: 12px; cursor: pointer; border: none; border-radius: 6px; background: #2c7be5; color: #fff; text-decoration: none; display: inline-block; }
+        input[type="submit"]:hover, a.btn:hover { background: #1a5bbf; }
+        label { font-size: 16px; line-height: 2; }
+    </style>
+</head>
+<body>
+<div class="box">
+    {{if .Playing}}
+    <h2>猜数字游戏</h2>
+    <p class="msg">{{.Message}}</p>
+    {{if .GameOver}}
+    <p class="info">这局共猜了 {{.Attempts}} 次</p>
+    <a class="btn" href="/restart">再玩一局</a>
+    {{else}}
+    <form action="/guess" method="post">
+        <p>输入你的猜测（1~100）：</p>
+        <input type="number" name="guess" min="1" max="100" required autofocus>
+        <br>
+        <input type="submit" value="猜！">
+    </form>
+    <p class="info">剩余次数：{{.Chances}} ｜ 当前难度最佳：{{.Best}} 次</p>
+    {{end}}
+    {{else}}
+<h2>欢迎来到猜数字游戏</h2>
+    <p>请选择一个难度</p>
+<form action="/start" method="post">
+    <input type="radio" id="easy" name="difficulty" value="easy" checked>
+    <label for="easy">Easy(10次机会)</label><br>
+    <input type="radio" id="medium" name="difficulty" value="medium">
+    <label for="medium">Medium(5次机会)</label><br>
+    <input type="radio" id="hard" name="difficulty" value="hard">
+    <label for="hard">Hard(3次机会)</label><br><br>
+    <input type="submit" value="开始游戏">
+</form>
+    {{end}}
+</div>
+</body>
+</html>

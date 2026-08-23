@@ -1,11 +1,18 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"math/rand"
+	"net/http"
 	"os"
+	"strconv"
+	"sync"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -14,7 +21,33 @@ const (
 	hard   int = 3
 )
 
+//go:embed index.html
+var pageHTML string
+
 const scoreFile = "highscore.json"
+
+type Game struct {
+	Target     int
+	Chances    int
+	Attempts   int
+	Start      time.Time
+	Difficulty string
+	Won        bool
+	Over       bool
+}
+type pageData struct {
+	Playing  bool
+	Message  string
+	Chances  int
+	Attempts int
+	Best     int
+	GameOver bool
+}
+
+var (
+	mu    sync.Mutex
+	games = map[string]*Game{}
+)
 
 func getRoundNumber() int {
 	return rand.Intn(100) + 1
@@ -25,7 +58,7 @@ func loadScores() map[string]int {
 	scores := map[string]int{"easy": 0, "medium": 0, "hard": 0}
 	data, err := os.ReadFile(scoreFile)
 	if err == nil {
-		json.Unmarshal(data, &scores) //json->map
+		_ = json.Unmarshal(data, &scores) //json->map
 	}
 	return scores
 }
@@ -33,94 +66,117 @@ func loadScores() map[string]int {
 // 写入
 func saveScores(scores map[string]int) {
 	data, _ := json.MarshalIndent(scores, "", " ")
-	os.WriteFile(scoreFile, data, 0644)
+	_ = os.WriteFile(scoreFile, data, 0644)
+}
+
+func handleIndex(c *gin.Context) {
+	//看"纸条"，决定走哪条路
+	if id, err := c.Cookie("game"); err == nil {
+		//上锁
+		mu.Lock()
+		g, ok := games[id]
+		mu.Unlock()
+		if ok {
+			c.HTML(http.StatusOK, "index.html", pageData{
+				Playing:  true,
+				Chances:  g.Chances,
+				Attempts: g.Attempts,
+				Best:     loadScores()[g.Difficulty],
+				GameOver: g.Over,
+				Message:  "猜一个1-100的数字",
+			})
+			return
+		}
+	}
+	c.HTML(http.StatusOK, "index.html", pageData{})
+}
+
+func handleStart(c *gin.Context) {
+	difficulty := c.Request.FormValue("difficulty")
+	var chances int
+	switch difficulty {
+	case "easy":
+		chances = easy
+	case "medium":
+		chances = medium
+	case "hard":
+		chances = hard
+	}
+	// 生成唯一编号，如 g280286
+	id := "g" + fmt.Sprint(rand.Intn(1000000))
+	mu.Lock()
+	//games 是个 map，每个玩家一局，id 是这局的编号。你和朋友同时玩，你的 g280286 和他的 g445123 互不干扰
+	games[id] = &Game{
+		Target:     getRoundNumber(),
+		Chances:    chances,
+		Start:      time.Now(),
+		Difficulty: difficulty,
+	}
+	mu.Unlock()
+	//上一步我们创建了游戏，但服务器还不知道下次谁来。这一步把游戏编号写进 cookie：
+	c.SetCookie("game", id, 0, "/", "", false, true)
+	c.Redirect(http.StatusFound, "/")
+}
+
+func handleGuess(c *gin.Context) {
+	id, err := c.Cookie("game")
+	if err != nil {
+		c.Redirect(http.StatusFound, "/")
+		return
+	}
+	mu.Lock()
+	g, ok := games[id]
+	mu.Unlock()
+	if !ok {
+		c.Redirect(http.StatusFound, "/")
+		return
+	}
+	guess, _ := strconv.Atoi(c.PostForm("guess"))
+
+	g.Attempts++
+	msg := ""
+	switch {
+	case guess > g.Target:
+		msg = "太高了！正确答案更小。"
+		g.Chances--
+	case guess < g.Target:
+		msg = "太低了！正确答案更大。"
+		g.Chances--
+	default:
+		elapsed := time.Since(g.Start).Round(time.Second)
+		scores := loadScores()
+		if scores[g.Difficulty] == 0 || g.Attempts < scores[g.Difficulty] {
+			scores[g.Difficulty] = g.Attempts
+			saveScores(scores)
+			msg = fmt.Sprintf("🎉 猜对了！用了 %d 次，用时 %v —— 新纪录！", g.Attempts, elapsed)
+		} else {
+			msg = fmt.Sprintf("🎉 猜对了！用了 %d 次，用时 %v", g.Attempts, elapsed)
+		}
+		g.Won = true
+		g.Over = true
+	}
+
+	if !g.Won && g.Chances <= 0 {
+		msg = fmt.Sprintf("你输了！正确答案是 %d", g.Target)
+		g.Over = true
+	}
+	c.HTML(http.StatusOK, "index.html", pageData{Playing: true, Message: msg, Chances: g.Chances, Attempts: g.Attempts, Best: loadScores()[g.Difficulty], GameOver: g.Over})
+
+}
+
+func handleRestart(c *gin.Context) {
+	c.SetCookie("game", "", -1, "/", "", false, true)
+	c.Redirect(http.StatusFound, "/")
 }
 
 func main() {
-table3:
-	fmt.Println("Welcome to the Number Guessing Game!\nI'm thinking of a number between 1 and 100.")
-	fmt.Println()
-	fmt.Println("Please select the difficulty level:\n1. Easy (10 chances)\n2. Medium (5 chances)\n3. Hard (3 chances)")
-	var choice int
-table:
-	fmt.Println("Enter your choice:")
-	_, err := fmt.Scan(&choice)
-	if err != nil {
-		fmt.Println("invalid input")
-		goto table
-	}
-	var guesschoice int
-	var difficulty string
-	switch choice {
-	case 1:
-		guesschoice = easy
-		difficulty = "easy"
-		fmt.Println("Great! You have selected the Easy difficulty level.\nLet's start the game!")
-	case 2:
-		guesschoice = medium
-		difficulty = "medium"
-		fmt.Println("Great! You have selected the Medium difficulty level.\nLet's start the game!")
-	case 3:
-		guesschoice = hard
-		difficulty = "hard"
-		fmt.Println("Great! You have selected the Hard difficulty level.\nLet's start the game!")
-	default:
-		fmt.Println("invalid input")
-		goto table
-	}
-	target := getRoundNumber()
-	attempts := 0
-	start := time.Now()
-	for {
-		if guesschoice == 0 {
-			fmt.Println("you lose!!! time:", time.Since(start))
-			break
-		}
-	table1:
-		fmt.Println("Enter your guess:")
-		var guessnumber int
-		_, err := fmt.Scan(&guessnumber)
-		if err != nil {
-			fmt.Println("invalid input")
-			goto table1
-		}
-		if guessnumber == target {
-			attempts++
-			elapsed := time.Since(start)
-			scores := loadScores()
-			if scores[difficulty] == 0 || attempts < scores[difficulty] {
-				scores[difficulty] = attempts
-				saveScores(scores)
-				fmt.Printf("New high score for %s: %d attempts!\n", difficulty, attempts)
-			}
-			fmt.Println("Congratulations! You guessed the correct number in ", attempts, "attempts.", "time:", elapsed)
-			break
-		} else if guessnumber > target {
-			fmt.Println("Incorrect! The number is less than ", guessnumber, ".")
-			guesschoice--
-			attempts++
-			fmt.Println("你还有", guesschoice, "次机会")
-		} else if guessnumber < target {
-			fmt.Println("Incorrect! The number is greater than ", guessnumber, ".")
-			guesschoice--
-			attempts++
-			fmt.Println("你还有", guesschoice, "次机会")
-		}
-	}
-	var s string
-table2:
-	fmt.Println("you want try again?\ny is continue n is break")
-	_, err = fmt.Scan(&s)
-	if err != nil {
-		fmt.Println("invalid input")
-		goto table2
-	}
-	if s == "y" {
-		goto table3
-	} else if s == "n" {
-		fmt.Println("欢迎你的下次游玩")
-	} else {
-		fmt.Println("请输入y/n")
-		goto table2
-	}
+	r := gin.Default()
+	// Gin 要渲染模板，必须先登记
+	r.SetHTMLTemplate(template.Must(template.New("index.html").Parse(pageHTML)))
+	r.GET("/", handleIndex)
+	r.POST("/start", handleStart)
+	r.POST("/guess", handleGuess)
+	r.GET("/restart", handleRestart)
+	fmt.Println("打开浏览器访问 http://localhost:8080 （按 Ctrl+C 停止）")
+	_ = r.Run(":8080")
 }
